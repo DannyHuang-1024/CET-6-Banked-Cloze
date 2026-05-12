@@ -124,7 +124,7 @@ QUESTIONS_TEMPLATE = env.from_string(r"""\documentclass[12pt]{article}
 \usepackage{titlesec}
 
 \setmainfont{Times New Roman}
-\setCJKmainfont{Noto Serif CJK SC}
+\setCJKmainfont{Songti SC}
 \setstretch{1.25}
 
 \newcommand{\blank}[1]{\underline{\makebox[1.2cm][c]{#1}}}
@@ -174,7 +174,7 @@ ANSWERS_TEMPLATE = env.from_string(r"""\documentclass[12pt]{article}
 \usepackage{titlesec}
 
 \setmainfont{Times New Roman}
-\setCJKmainfont{Noto Serif CJK SC}
+\setCJKmainfont{Songti SC}
 \setstretch{1.25}
 
 \titleformat{\section}{\Large\bfseries}{\thesection.}{0.6em}{}

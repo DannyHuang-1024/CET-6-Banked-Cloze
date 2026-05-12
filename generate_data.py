@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from typing import Iterable
 
+import openai
 from openai import OpenAI
 from tqdm import tqdm
 
@@ -45,6 +46,26 @@ CANDIDATES_PER_ARTICLE = 30  # twice the option slots; LLM picks the most natura
 # POS mix for the 30 candidates we hand to the LLM (kept roughly proportional to the
 # real CET-6 answer distribution so each part of speech is represented).
 CANDIDATE_POS_QUOTA = {"noun": 12, "verb": 9, "adj": 6, "adv": 3}
+MAX_ATTEMPTS_PER_ARTICLE = 3
+BASE_RETRY_DELAY_SECONDS = 1.0
+
+def is_retryable_error(exc: Exception) -> bool:
+    if isinstance(exc, ValueError):
+        return True
+    if isinstance(exc, json.JSONDecodeError):
+        return True
+    if isinstance(exc, (openai.APIConnectionError, openai.APITimeoutError,
+                        openai.RateLimitError, openai.InternalServerError,
+                        openai.ConflictError)):
+        return True
+    if isinstance(exc, openai.APIStatusError) and getattr(exc, "status_code", None) in {408, 409, 429, 500, 502, 503, 504}:
+        return True
+    return False
+
+
+def retry_delay_seconds(attempt: int) -> float:
+    return BASE_RETRY_DELAY_SECONDS * (2 ** (attempt - 1))
+
 
 def load_words() -> dict[str, list[str]]:
     """Return {pos_category: [word, ...]} from words.txt.
@@ -282,26 +303,44 @@ def main(argv: Iterable[str]) -> int:
             skipped += 1
             pbar.set_postfix(ok=succeeded, skip=skipped, fail=failed)
             continue
-        try:
-            candidate_words = sample_candidate_words(buckets, rng)
-            payload = call_llm(client, candidate_words)
-            ok, reason = validate(payload, candidate_words)
-            if not ok:
-                raise ValueError(f"validation failed: {reason}")
-            payload["_meta"] = {
-                "index": i,
-                "candidate_words": candidate_words,
-                "model": MODEL,
-            }
-            article_path(i).write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            succeeded += 1
-        except Exception as exc:  # noqa: BLE001 — we want to log and keep going
+
+        last_exc: Exception | None = None
+        for attempt in range(1, MAX_ATTEMPTS_PER_ARTICLE + 1):
+            try:
+                candidate_words = sample_candidate_words(buckets, rng)
+                payload = call_llm(client, candidate_words)
+                ok, reason = validate(payload, candidate_words)
+                if not ok:
+                    raise ValueError(f"validation failed: {reason}")
+                payload["_meta"] = {
+                    "index": i,
+                    "candidate_words": candidate_words,
+                    "model": MODEL,
+                    "attempt": attempt,
+                }
+                article_path(i).write_text(
+                    json.dumps(payload, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                succeeded += 1
+                last_exc = None
+                break
+            except Exception as exc:  # noqa: BLE001 — we want to decide retryability at runtime
+                last_exc = exc
+                retryable = is_retryable_error(exc)
+                if attempt < MAX_ATTEMPTS_PER_ARTICLE and retryable:
+                    delay = retry_delay_seconds(attempt)
+                    print(
+                        f"\n[article {i:02d}] attempt {attempt}/{MAX_ATTEMPTS_PER_ARTICLE} failed: {exc!r}; retrying in {delay:.1f}s",
+                        file=sys.stderr,
+                    )
+                    time.sleep(delay)
+                    continue
+                break
+
+        if last_exc is not None:
             failed += 1
-            print(f"\n[article {i:02d}] FAILED: {exc!r}", file=sys.stderr)
-            time.sleep(1.0)  # small backoff before continuing
+            print(f"\n[article {i:02d}] FAILED: {last_exc!r}", file=sys.stderr)
         pbar.set_postfix(ok=succeeded, skip=skipped, fail=failed)
 
     print(f"\nDone. new={succeeded}, skipped={skipped}, failed={failed}")

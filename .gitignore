@@ -1,0 +1,24 @@
+# Local Python environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Local LLM config
+llm_config.py
+
+# Generated datasets and outputs
+dataset/
+output/
+
+# Local scratch files
+temp/
+
+# LaTeX build artifacts
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
